@@ -1,7 +1,23 @@
 using backend_core.Models;           // 引用刚才生成的数据库模型
 using Microsoft.EntityFrameworkCore; // 引用 EF Core 数据库工具
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// 1. 添加 JWT 鉴权服务
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("MySuperSecretKeyForVoltageSystem123456!")), // 必须和 AuthController 里的一样
+            ValidateIssuer = false,
+            ValidateAudience = false
+        };
+    });
 
 // ==================== 1. 配置数据库 ====================
 // 这里的字符串对应你的 MySQL: root / 151811
@@ -48,6 +64,7 @@ app.UseCors("AllowVue");
 
 app.UseHttpsRedirection();
 
+app.UseAuthentication(); // 先验票
 app.UseAuthorization();
 
 // 自动寻找并加载 Controllers 文件夹里的接口

@@ -16,6 +16,7 @@ public partial class AppDbContext : DbContext
     {
     }
 
+    public DbSet<SysUser> SysUsers { get; set; }
     public virtual DbSet<Device> Devices { get; set; }
 
     public virtual DbSet<Experiment> Experiments { get; set; }
@@ -217,6 +218,7 @@ public partial class AppDbContext : DbContext
                 .HasComment("Upper bound")
                 .HasColumnName("upper_limit");
         });
+        
 
         OnModelCreatingPartial(modelBuilder);
     }
