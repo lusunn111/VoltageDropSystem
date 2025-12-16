@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore; // 引用 EF Core 数据库工具
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -42,7 +43,14 @@ builder.Services.AddCors(options =>
 
 // ==================== 3. 注册控制器服务 ====================
 // 重要：这行代码让系统能找到你写的 DevicesController
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        // 关键配置：忽略循环引用
+        options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
+        // 可选：格式化输出，让 JSON 好看一点（开发阶段很有用）
+        options.JsonSerializerOptions.WriteIndented = true; 
+    });
 
 // 配置 Swagger (API 文档页面)
 builder.Services.AddEndpointsApiExplorer();

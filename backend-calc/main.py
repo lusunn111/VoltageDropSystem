@@ -12,8 +12,7 @@ import traceback
 from datetime import datetime
 
 # ================= 配置区域 =================
-# 1. 请确认端口号是 3306 还是 Docker 映射出来的其他端口 (比如 3307?)
-# 2. 如果连不上，尝试把 localhost 改成 127.0.0.1
+# 请确保端口号与 appsettings.json 一致
 DB_URL = "mysql+pymysql://root:151811@127.0.0.1:3306/appdb"
 
 app = FastAPI(title="Voltage Drop Calculation Service")
@@ -32,13 +31,13 @@ engine = create_engine(DB_URL)
 # ================= 功能 0: 根路由 =================
 @app.get("/")
 def read_root():
-    return {"message": "Python Service Running (Schema Fixed)", "status": "OK"}
+    return {"message": "Python Service Running (Final Version)", "status": "OK"}
 
-# ================= 功能 1: 仪表盘统计 (完全适配 snake_case) =================
+# ================= 功能 1: 仪表盘统计 (适配 5 表结构) =================
 @app.get("/stats/dashboard")
 def get_dashboard_stats():
     try:
-        # ⚠️ 修正：表名单数小写，列名下划线小写
+        # SQL 修正：完全匹配 snake_case 表名和字段名
         query = """
         SELECT 
             e.experiment_id, 
@@ -60,18 +59,17 @@ def get_dashboard_stats():
                 "daily_trend": {}
             }
 
-        # 数据清洗 (注意 Pandas 列名现在全是小写了)
+        # 数据清洗
         df['experiment_time'] = pd.to_datetime(df['experiment_time'])
         
         # 统计 A: 本月检测总量
         current_month = datetime.now().strftime('%Y-%m')
         monthly_count = len(df[df['experiment_time'].dt.strftime('%Y-%m') == current_month])
 
-        # 统计 B: 各厂商合格率
-        # pass_flag: 1=合格, 0=不合格
+        # 统计 B: 各厂商合格率 (pass_flag 1=合格, 0=不合格)
         manufacturer_stats = df.groupby('manufacturer')['pass_flag'].mean().mul(100).round(2).to_dict()
 
-        # 统计 C: 每日检测趋势
+        # 统计 C: 每日检测趋势 (最近7天)
         daily_trend = df.set_index('experiment_time').resample('D').size().tail(7).to_dict()
         daily_trend_formatted = {k.strftime('%m-%d'): v for k, v in daily_trend.items()}
 
@@ -86,10 +84,11 @@ def get_dashboard_stats():
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"message": str(e)})
 
+# ================= 功能 2: PDF 报告生成 (适配 5 表结构) =================
 @app.get("/report/download/{experiment_id}")
 def generate_pdf_report(experiment_id: int):
     try:
-        # 1. 查数据 (SQL 不变)
+        # 1. 查基本信息 (关联 experiment, device, inspector)
         sql_exp = text(f"""
         SELECT e.experiment_time, d.name as device_name, d.model, i.name as inspector_name
         FROM experiment e
@@ -98,6 +97,7 @@ def generate_pdf_report(experiment_id: int):
         WHERE e.experiment_id = :eid
         """)
         
+        # 2. 查结果详情 (关联 experiment_result, test_item)
         sql_res = text(f"""
         SELECT t.gear, t.percent, er.secondary_voltage, er.pass_flag
         FROM experiment_result er
@@ -114,63 +114,54 @@ def generate_pdf_report(experiment_id: int):
         
         info = df_exp.iloc[0]
 
-        # 2. 准备画布
+        # 3. 生成 PDF
         buffer = io.BytesIO()
         c = canvas.Canvas(buffer, pagesize=A4)
         
-        # =============== 🛠️ 核心修复开始：注册中文字体 ===============
-        # 我们尝试注册 Windows 自带的 "黑体" (SimHei)，这个对 PDF 支持最稳定
-        # 字体路径通常是 C:/Windows/Fonts/simhei.ttf
-        
-        font_name = "Helvetica" # 默认后备
+        # 注册中文字体 (防止中文乱码，推荐使用 SimHei)
+        font_name = "Helvetica" 
         try:
-            # 注册字体：给它起名叫 "MyChineseFont"
-            # 注意：路径中的斜杠要用 / 或者 \\
-            pdfmetrics.registerFont(TTFont('MyChineseFont', 'C:/Windows/Fonts/simhei.ttf'))
-            font_name = "MyChineseFont" # 注册成功，切换字体变量
-        except Exception as font_err:
-            print(f"⚠️ 字体加载失败，将无法显示中文: {font_err}")
-            # 如果黑体找不到，你可以试试微软雅黑: 'C:/Windows/Fonts/msyh.ttc'
-        
-        # =============== 🛠️ 核心修复结束 ===============
+            pdfmetrics.registerFont(TTFont('SimHei', 'C:/Windows/Fonts/simhei.ttf'))
+            font_name = "SimHei"
+        except:
+            print("⚠️ 未找到 SimHei 字体，中文可能显示为方框")
+            pass
 
-        # 3. 使用新注册的中文字体
+        # 标题
         c.setFont(font_name, 20)
-        c.drawString(200, 800, f"Detection Report #{experiment_id}") # 标题
+        c.drawString(200, 800, f"检测报告 (Report #{experiment_id})")
         
-        c.setFont(font_name, 12) # 切回小字号，也要用中文字体
+        # 基础信息
+        c.setFont(font_name, 12)
         y = 750
-        
-        # 这里的字段包含中文，必须用支持中文的 font_name
         c.drawString(50, y, f"设备名称: {info['device_name']} ({info['model']})")
-        y -= 20
+        y -= 25
         c.drawString(50, y, f"检测人员: {info['inspector_name']}")
-        y -= 20
+        y -= 25
         c.drawString(50, y, f"检测时间: {str(info['experiment_time'])}")
         
-        # 表头 (英文改中文也可以了)
+        # 表格头
         y -= 50
         c.line(50, y+15, 500, y+15)
-        c.drawString(50, y, "档位 (Gear)")
+        c.drawString(50, y, "档位")
         c.drawString(150, y, "百分比")
         c.drawString(250, y, "二次电压 (V)")
         c.drawString(400, y, "结果")
         c.line(50, y-5, 500, y-5)
 
-        # 内容
+        # 表格内容
         y -= 25
         for _, row in df_res.iterrows():
             c.drawString(50, y, str(row['gear']))
             c.drawString(150, y, str(row['percent']) + "%")
             c.drawString(250, y, str(row['secondary_voltage']))
             
-            # 结果判定
             res_str = "合格" if row['pass_flag'] == 1 else "不合格"
             if row['pass_flag'] == 0:
                 c.setFillColorRGB(1, 0, 0) # 红色
             c.drawString(400, y, res_str)
             c.setFillColorRGB(0, 0, 0) # 恢复黑色
-            y -= 20
+            y -= 25
 
         c.save()
         buffer.seek(0)
@@ -185,9 +176,10 @@ def generate_pdf_report(experiment_id: int):
         print("❌ PDF 生成报错:")
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"message": str(e)})
-# ================= 功能 3: 批量导入 (完全适配 snake_case) =================
-@app.post("/import/results")
-async def import_results(file: UploadFile = File(...)):
+
+# ================= 功能 3: 智能批量导入 (四合一) =================
+@app.post("/import/data")
+async def import_data(file: UploadFile = File(...)):
     try:
         contents = await file.read()
         if file.filename.endswith('.csv'):
@@ -197,34 +189,75 @@ async def import_results(file: UploadFile = File(...)):
         else:
             return JSONResponse(status_code=400, content={"message": "只支持 CSV 或 Excel"})
 
-        # 映射表：CSV中文表头 -> 数据库实际字段名 (全小写下划线)
-        column_mapping = {
-            "实验ID": "experiment_id",
-            "测试项目ID": "item_id",
-            "电压值": "secondary_voltage", 
-            "是否合格": "pass_flag"
-        }
-        
-        # 检查列
-        if not all(col in df.columns for col in column_mapping.keys()):
-             return JSONResponse(status_code=400, content={"message": "缺少必要列，请检查模板"})
+        # 清除表头空格
+        df.columns = df.columns.str.strip()
+        columns = set(df.columns)
 
-        df = df.rename(columns=column_mapping)
+        # 定义映射规则 (支持中文表头 -> 数据库字段 OR 英文表头直接入库)
         
-        # 筛选出有效的列
-        df_final = df[list(column_mapping.values())]
+        # 1. Device (设备表)
+        if {"设备编号", "设备名称"}.issubset(columns) or {"device_id", "name"}.issubset(columns):
+            table_name = "device"
+            # 优先匹配中文，如果用户传的是英文表头，rename 也没关系
+            mapping = {
+                "设备编号": "device_id", "设备名称": "name", "型号": "model", 
+                "生产厂商": "manufacturer", "产地": "origin", 
+                "出厂日期": "production_date", "送检日期": "submit_date"
+            }
+            # 处理日期
+            for date_col in ["production_date", "submit_date", "出厂日期", "送检日期"]:
+                if date_col in df.columns:
+                    df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+
+        # 2. TestItem (测试项目表)
+        elif {"档位", "百分比", "上限"}.issubset(columns) or {"gear", "percent", "upper_limit"}.issubset(columns):
+            table_name = "test_item"
+            mapping = {
+                "项目ID": "item_id", "档位": "gear", "百分比": "percent",
+                "下限": "lower_limit", "上限": "upper_limit", "标准值": "measured_value"
+            }
+
+        # 3. Experiment (实验记录表)
+        elif {"实验ID", "设备编号", "检测员ID"}.issubset(columns) or {"experiment_id", "device_id", "inspector_id"}.issubset(columns):
+            table_name = "experiment"
+            mapping = {
+                "实验ID": "experiment_id", "设备编号": "device_id", 
+                "检测员ID": "inspector_id", "检测时间": "experiment_time"
+            }
+            if "检测时间" in df.columns: df["检测时间"] = pd.to_datetime(df["检测时间"], errors='coerce')
+            if "experiment_time" in df.columns: df["experiment_time"] = pd.to_datetime(df["experiment_time"], errors='coerce')
+
+        # 4. ExperimentResult (实验结果表)
+        elif {"实验ID", "测试项目ID", "电压值"}.issubset(columns) or {"experiment_id", "item_id", "secondary_voltage"}.issubset(columns):
+            table_name = "experiment_result"
+            mapping = {
+                "实验ID": "experiment_id", "测试项目ID": "item_id",
+                "电压值": "secondary_voltage", "是否合格": "pass_flag", "检测时间": "detected_time"
+            }
+
+        else:
+            return JSONResponse(status_code=400, content={"message": "无法识别表格类型，请检查表头"})
+
+        # 执行列名映射
+        df = df.rename(columns=mapping)
         
         # 写入数据库
-        # ⚠️ 修正：表名为 experiment_result (单数下划线)
+        # 注意：这里我们只取数据库里有的列，防止多余列报错
+        # (简单起见，这里直接全量写入，依靠 SQL 报错来反馈问题)
         with engine.begin() as connection:
-            df_final.to_sql('experiment_result', con=connection, if_exists='append', index=False)
+            df.to_sql(table_name, con=connection, if_exists='append', index=False)
 
-        return {"message": f"成功导入 {len(df_final)} 条数据！"}
+        return {"message": f"成功导入 {table_name} 表，共 {len(df)} 条数据！"}
 
     except Exception as e:
         print("❌ 导入报错:")
         traceback.print_exc()
-        return JSONResponse(status_code=500, content={"message": str(e)})
+        msg = str(e)
+        if "Duplicate entry" in msg:
+            msg = "导入失败：主键重复 (ID冲突)"
+        elif "foreign key constraint" in msg:
+            msg = "导入失败：关联数据缺失 (例如导入实验时设备ID不存在)"
+        return JSONResponse(status_code=500, content={"message": msg})
 
 if __name__ == "__main__":
     import uvicorn
