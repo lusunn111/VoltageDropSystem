@@ -13,7 +13,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("MySuperSecretKeyForVoltageSystem123456!")), // 必须和 AuthController 里的一样
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("ThisIsAVeryLongSecretKeyForVoltageDropSystemToSatisfyHmacSha512SecurityRequirement_MakeItLongerThan64Bytes!")),
             ValidateIssuer = false,
             ValidateAudience = false
         };

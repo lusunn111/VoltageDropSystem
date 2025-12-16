@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using backend_core.Models;
-using BCrypt.Net; // 加密库
+using BCrypt.Net;
 using System.Security.Claims;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
@@ -14,7 +14,7 @@ namespace backend_core.Controllers
     public class AuthController : ControllerBase
     {
         private readonly AppDbContext _context;
-        private readonly IConfiguration _configuration; // 读取配置文件里的密钥
+        private readonly IConfiguration _configuration;
 
         public AuthController(AppDbContext context, IConfiguration configuration)
         {
@@ -23,73 +23,86 @@ namespace backend_core.Controllers
         }
 
         // POST: api/Auth/register
+        // 参数类型改为 RegisterDto
         [HttpPost("register")]
-        public async Task<ActionResult<SysUser>> Register(LoginDto request)
+        public async Task<ActionResult<SysUser>> Register(RegisterDto request)
         {
-            // 1. 检查用户名是否存在
+            // 1. 查重 (根据用户名)
             if (await _context.SysUsers.AnyAsync(u => u.Username == request.Username))
             {
                 return BadRequest("用户名已存在");
             }
 
-            // 2. 密码加密 (核心步骤！)
             string passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
 
-            // 3. 创建用户
+            // ==========================================
+            // 动作 A: 使用 RegisterDto 里的 Phone 创建检测员
+            // ==========================================
+            var newInspector = new Inspector
+            {
+                Name = request.Username, 
+                Phone = request.Phone // 👈 从 DTO 取电话
+            };
+            
+            _context.Inspectors.Add(newInspector);
+            await _context.SaveChangesAsync(); // 生成 InspectorId
+
+            // ==========================================
+            // 动作 B: 使用 RegisterDto 里的 User/Pass 创建账号
+            // ==========================================
             var user = new SysUser
             {
                 Username = request.Username,
                 PasswordHash = passwordHash,
-                Role = "Admin" // 默认先给 Admin，后面你可以改逻辑
+                Role = "User",
+                InspectorId = newInspector.InspectorId 
             };
 
             _context.SysUsers.Add(user);
-            await _context.SaveChangesAsync();
+            await _context.SaveChangesAsync(); // 生成 SysUser.Id (主键)
 
             return Ok(new { message = "注册成功" });
         }
 
         // POST: api/Auth/login
+        // 参数类型改为 LoginDto
         [HttpPost("login")]
         public async Task<ActionResult<string>> Login(LoginDto request)
         {
-            // 1. 找用户
+            // 登录是根据 Username 查找，但数据库内部是通过 Id 来唯一标识这行记录的
             var user = await _context.SysUsers.FirstOrDefaultAsync(u => u.Username == request.Username);
-            if (user == null)
+            
+            if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
             {
-                return BadRequest("用户不存在");
+                return BadRequest("用户名或密码错误");
             }
 
-            // 2. 验证密码 (拿明文和数据库里的哈希比对)
-            if (!BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
-            {
-                return BadRequest("密码错误");
-            }
-
-            // 3. 生成 JWT Token (发门票)
             string token = CreateToken(user);
             
-            return Ok(new { token = token, username = user.Username });
+            return Ok(new { 
+                token = token, 
+                username = user.Username, 
+                inspectorId = user.InspectorId 
+            });
         }
 
-        // 辅助方法：生成 Token 字符串
+        // CreateToken 方法保持不变...
         private string CreateToken(SysUser user)
         {
-            List<Claim> claims = new List<Claim>
+            // ... (保持之前的代码) ...
+            // 为了完整性，如果这里红线报错，请把之前的 CreateToken 复制过来
+             List<Claim> claims = new List<Claim>
             {
                 new Claim(ClaimTypes.Name, user.Username),
                 new Claim(ClaimTypes.Role, user.Role)
             };
 
-            // 密钥：正常应该放在配置文件里，这里为了演示直接写死
-            // ⚠️ 注意：这个字符串必须很长，否则报错
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("MySuperSecretKeyForVoltageSystem123456!"));
-
+            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("ThisIsAVeryLongSecretKeyForVoltageDropSystemToSatisfyHmacSha512SecurityRequirement_MakeItLongerThan64Bytes!"));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha512Signature);
 
             var token = new JwtSecurityToken(
                 claims: claims,
-                expires: DateTime.Now.AddDays(1), // 门票有效期1天
+                expires: DateTime.Now.AddDays(1),
                 signingCredentials: creds
             );
 
