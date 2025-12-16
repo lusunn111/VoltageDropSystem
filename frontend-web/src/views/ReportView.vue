@@ -39,7 +39,20 @@ const fetchData = async () => {
     const res = await apiDotNet.get(url, { params })
     tableData.value = res
   } catch (e) {
-    ElMessage.error('获取列表失败')
+    let errorMsg = '获取列表失败';
+    if (e.response && e.response.data) {
+       const data = e.response.data;
+       if (data.errors) {
+         errorMsg += ': ' + Object.values(data.errors).flat().join('; ');
+       } else if (data.title) {
+         errorMsg += ': ' + data.title;
+       } else {
+         errorMsg += ': ' + JSON.stringify(data);
+       }
+    } else {
+       errorMsg += ': ' + e.message;
+    }
+    ElMessage.error(errorMsg)
   } finally {
     loading.value = false
   }

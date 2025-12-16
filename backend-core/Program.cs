@@ -48,6 +48,8 @@ builder.Services.AddControllers()
     {
         // 关键配置：忽略循环引用
         options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
+        // 添加 DateOnly 支持
+        options.JsonSerializerOptions.Converters.Add(new backend_core.Converters.DateOnlyJsonConverter());
         // 可选：格式化输出，让 JSON 好看一点（开发阶段很有用）
         options.JsonSerializerOptions.WriteIndented = true; 
     });

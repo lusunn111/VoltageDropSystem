@@ -32,11 +32,30 @@ const handleSubmit = async () => {
   await formRef.value.validate(async (valid) => {
     if (valid) {
       try {
-        await apiDotNet.post(`/${props.resource}`, formData)
+        // Filter out empty strings to avoid backend type conversion errors
+        const payload = Object.fromEntries(
+          Object.entries(formData).filter(([_, v]) => v !== '' && v !== null)
+        )
+        await apiDotNet.post(`/${props.resource}`, payload)
         ElMessage.success('录入成功')
         formRef.value.resetFields()
       } catch (error) {
-        ElMessage.error('录入失败: ' + (error.response?.data || error.message))
+        let errorMsg = '录入失败';
+        if (error.response && error.response.data) {
+           // Try to parse ValidationProblemDetails (standard ASP.NET Core error format)
+           const data = error.response.data;
+           if (data.errors) {
+             errorMsg += ': ' + Object.values(data.errors).flat().join('; ');
+           } else if (data.title) {
+             errorMsg += ': ' + data.title;
+           } else {
+             errorMsg += ': ' + JSON.stringify(data);
+           }
+        } else {
+           errorMsg += ': ' + error.message;
+        }
+        ElMessage.error(errorMsg);
+        console.error('Submit Error:', error);
       }
     }
   })

@@ -62,13 +62,29 @@ const fetchData = async () => {
     
     if (hasSearch) {
       url = `/${props.resource}/search`
-      params = { ...searchForm }
+      // Filter out empty strings and nulls
+      params = Object.fromEntries(
+        Object.entries(searchForm).filter(([_, v]) => v !== '' && v !== null)
+      )
     }
     
     const res = await apiDotNet.get(url, { params })
     tableData.value = res
   } catch (error) {
-    ElMessage.error('获取数据失败')
+    let errorMsg = '获取数据失败';
+    if (error.response && error.response.data) {
+       const data = error.response.data;
+       if (data.errors) {
+         errorMsg += ': ' + Object.values(data.errors).flat().join('; ');
+       } else if (data.title) {
+         errorMsg += ': ' + data.title;
+       } else {
+         errorMsg += ': ' + JSON.stringify(data);
+       }
+    } else {
+       errorMsg += ': ' + error.message;
+    }
+    ElMessage.error(errorMsg)
     console.error(error)
   } finally {
     loading.value = false

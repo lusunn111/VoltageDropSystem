@@ -35,7 +35,7 @@ def read_root():
 
 # ================= 功能 1: 仪表盘统计 (适配 5 表结构) =================
 @app.get("/stats/dashboard")
-def get_dashboard_stats():
+def get_dashboard_stats(start_date: str = None, end_date: str = None):
     try:
         # SQL 修正：完全匹配 snake_case 表名和字段名
         query = """
@@ -54,29 +54,66 @@ def get_dashboard_stats():
 
         if df.empty:
             return {
-                "total_inspections_this_month": 0,
+                "total_inspections": 0,
+                "pass_rate": 0,
                 "manufacturer_pass_rate": {},
-                "daily_trend": {}
+                "daily_trend": {},
+                "monthly_workload": {}
             }
 
         # 数据清洗
         df['experiment_time'] = pd.to_datetime(df['experiment_time'])
         
-        # 统计 A: 本月检测总量
-        current_month = datetime.now().strftime('%Y-%m')
-        monthly_count = len(df[df['experiment_time'].dt.strftime('%Y-%m') == current_month])
+        # 0. 时间筛选
+        if start_date:
+            df = df[df['experiment_time'] >= pd.to_datetime(start_date)]
+        if end_date:
+            df = df[df['experiment_time'] <= pd.to_datetime(end_date) + pd.Timedelta(days=1)] # Include end_date
+
+        if df.empty:
+             return {
+                "total_inspections": 0,
+                "pass_rate": 0,
+                "manufacturer_pass_rate": {},
+                "daily_trend": {},
+                "monthly_workload": {}
+            }
+
+        # 统计 A: 总检测量 (当前筛选范围内)
+        total_count = len(df)
+        
+        # 统计 A.1: 总合格率
+        overall_pass_rate = 0
+        if total_count > 0:
+            overall_pass_rate = round((df['pass_flag'].sum() / total_count) * 100, 2)
 
         # 统计 B: 各厂商合格率 (pass_flag 1=合格, 0=不合格)
         manufacturer_stats = df.groupby('manufacturer')['pass_flag'].mean().mul(100).round(2).to_dict()
 
-        # 统计 C: 每日检测趋势 (最近7天)
-        daily_trend = df.set_index('experiment_time').resample('D').size().tail(7).to_dict()
-        daily_trend_formatted = {k.strftime('%m-%d'): v for k, v in daily_trend.items()}
+        # 统计 C: 每日检测趋势 (最近7天 或 筛选范围内的时间分布)
+        # 如果筛选范围很大，按天显示可能太密，但先按天做
+        daily_trend = df.set_index('experiment_time').resample('D').size()
+        # 只取有数据的天，或者补0？为了图表好看，我们填补中间日期的0
+        if not daily_trend.empty:
+            idx = pd.date_range(daily_trend.index.min(), daily_trend.index.max())
+            daily_trend = daily_trend.reindex(idx, fill_value=0)
+        
+        # 如果没有筛选，默认只显示最近 7 天 (保持原逻辑兼容性，或者前端控制)
+        if not start_date and not end_date:
+             daily_trend = daily_trend.tail(7)
+
+        daily_trend_formatted = {k.strftime('%Y-%m-%d'): int(v) for k, v in daily_trend.items()}
+        
+        # 统计 D: 月度工作量 (按月统计)
+        monthly_workload = df.set_index('experiment_time').resample('ME').size()
+        monthly_workload_formatted = {k.strftime('%Y-%m'): int(v) for k, v in monthly_workload.items()}
 
         return {
-            "total_inspections_this_month": monthly_count,
+            "total_inspections": int(total_count),
+            "pass_rate": overall_pass_rate,
             "manufacturer_pass_rate": manufacturer_stats,
-            "daily_trend": daily_trend_formatted
+            "daily_trend": daily_trend_formatted,
+            "monthly_workload": monthly_workload_formatted
         }
 
     except Exception as e:

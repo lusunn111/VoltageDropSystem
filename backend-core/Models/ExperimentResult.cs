@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace backend_core.Models;
@@ -35,7 +35,7 @@ public partial class ExperimentResult
     /// </summary>
     public bool? PassFlag { get; set; }
 
-    public virtual Experiment Experiment { get; set; } = null!;
+    public virtual Experiment? Experiment { get; set; }
 
-    public virtual TestItem Item { get; set; } = null!;
+    public virtual TestItem? Item { get; set; }
 }

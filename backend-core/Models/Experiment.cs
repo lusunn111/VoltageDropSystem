@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace backend_core.Models;
@@ -25,9 +25,9 @@ public partial class Experiment
     /// </summary>
     public DateTime ExperimentTime { get; set; }
 
-    public virtual Device Device { get; set; } = null!;
+    public virtual Device? Device { get; set; }
 
     public virtual ICollection<ExperimentResult> ExperimentResults { get; set; } = new List<ExperimentResult>();
 
-    public virtual Inspector Inspector { get; set; } = null!;
+    public virtual Inspector? Inspector { get; set; }
 }

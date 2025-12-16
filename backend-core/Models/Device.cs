@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace backend_core.Models;
@@ -40,5 +40,6 @@ public partial class Device
     /// </summary>
     public DateOnly? ProductionDate { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public virtual ICollection<Experiment> Experiments { get; set; } = new List<Experiment>();
 }

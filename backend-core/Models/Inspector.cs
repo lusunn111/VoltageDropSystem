@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace backend_core.Models;
@@ -20,5 +20,6 @@ public partial class Inspector
     /// </summary>
     public string? Phone { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public virtual ICollection<Experiment> Experiments { get; set; } = new List<Experiment>();
 }

@@ -15,6 +15,15 @@ namespace backend_core.Controllers
             _context = context;
         }
 
+        // GET: api/ExperimentResults
+        [HttpGet]
+        public async Task<ActionResult<IEnumerable<ExperimentResult>>> GetExperimentResults()
+        {
+            return await _context.ExperimentResults
+                                 .Include(r => r.Item)
+                                 .ToListAsync();
+        }
+
         // GET: api/ExperimentResults/search (全能查询)
         [HttpGet("search")]
         public async Task<ActionResult<IEnumerable<ExperimentResult>>> Search([FromQuery] ExperimentResultQueryDto query)
