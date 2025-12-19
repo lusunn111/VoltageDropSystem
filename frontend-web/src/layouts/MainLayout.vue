@@ -34,7 +34,7 @@ const handleCommand = (command) => {
   <el-container class="layout-container">
     <el-aside width="220px" class="aside">
       <div class="logo">
-        <h2>VoltageDrop</h2>
+        <h2 style="font-size: 16px;">二次压降检测系统</h2>
       </div>
       <el-menu
         :default-active="activeMenu"

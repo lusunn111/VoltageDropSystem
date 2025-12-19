@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import apiDotNet from '@/api/apiDotNet'
 import apiPython from '@/api/apiPython'
@@ -7,6 +7,26 @@ import { Download } from '@element-plus/icons-vue'
 
 const tableData = ref([])
 const loading = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(20)
+
+// Computed for pagination
+const pagedData = computed(() => {
+  if (!tableData.value || !Array.isArray(tableData.value)) return []
+  const start = (currentPage.value - 1) * pageSize.value
+  const end = start + pageSize.value
+  return tableData.value.slice(start, end)
+})
+
+const handleSizeChange = (val) => {
+  pageSize.value = val
+  currentPage.value = 1
+}
+
+const handleCurrentChange = (val) => {
+  currentPage.value = val
+}
+
 const searchForm = ref({
   deviceId: '',
   startDate: '',
@@ -114,7 +134,7 @@ onMounted(() => {
     </el-card>
 
     <el-card shadow="never">
-      <el-table v-loading="loading" :data="tableData" stripe border style="width: 100%">
+      <el-table v-loading="loading" :data="pagedData" stripe border style="width: 100%">
         <el-table-column prop="experimentId" label="实验ID" width="100" />
         <el-table-column prop="device.name" label="设备名称" width="150" />
         <el-table-column prop="inspector.name" label="检测员" width="120" />
@@ -131,6 +151,19 @@ onMounted(() => {
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- Pagination -->
+      <div class="pagination-container" v-if="tableData.length > 0">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="tableData.length"
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+        />
+      </div>
     </el-card>
   </div>
 </template>
@@ -138,5 +171,10 @@ onMounted(() => {
 <style scoped>
 .mb-20 {
   margin-bottom: 20px;
+}
+.pagination-container {
+  margin-top: 15px;
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

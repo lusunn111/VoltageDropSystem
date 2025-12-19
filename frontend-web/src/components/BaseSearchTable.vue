@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import apiDotNet from '@/api/apiDotNet'
 
@@ -49,6 +49,26 @@ const initDialogForm = () => {
   props.formConfig.forEach(item => {
     dialogForm[item.prop] = item.defaultValue !== undefined ? item.defaultValue : ''
   })
+}
+
+const currentPage = ref(1)
+const pageSize = ref(20)
+
+// Computed for pagination
+const pagedData = computed(() => {
+  if (!tableData.value || !Array.isArray(tableData.value)) return []
+  const start = (currentPage.value - 1) * pageSize.value
+  const end = start + pageSize.value
+  return tableData.value.slice(start, end)
+})
+
+const handleSizeChange = (val) => {
+  pageSize.value = val
+  currentPage.value = 1
+}
+
+const handleCurrentChange = (val) => {
+  currentPage.value = val
 }
 
 // Fetch Data
@@ -229,7 +249,7 @@ defineExpose({
       
       <el-table 
         v-loading="loading" 
-        :data="tableData" 
+        :data="pagedData" 
         @selection-change="handleSelectionChange" 
         stripe
         border
@@ -244,6 +264,19 @@ defineExpose({
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- Pagination -->
+      <div class="pagination-container" v-if="tableData.length > 0">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="tableData.length"
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+        />
+      </div>
     </el-card>
 
     <!-- Dialog -->

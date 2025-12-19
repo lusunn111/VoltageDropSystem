@@ -77,8 +77,8 @@ const handleSubmit = async () => {
     <el-card class="login-card">
       <template #header>
         <div class="login-header">
-          <h2>VoltageDrop System</h2>
-          <p>电压降实验数据管理系统</p>
+          <h2 style="margin-bottom: 10px;">二次压降检测仪</h2>
+          <p style="font-size: 18px; font-weight: bold; color: #303133;">检定信息管理系统</p>
         </div>
       </template>
       
