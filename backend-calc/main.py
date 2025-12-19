@@ -35,22 +35,49 @@ def read_root():
 
 # ================= 功能 1: 仪表盘统计 (适配 5 表结构) =================
 @app.get("/stats/dashboard")
-def get_dashboard_stats(start_date: str = None, end_date: str = None):
+def get_dashboard_stats(
+    start_date: str = None, 
+    end_date: str = None,
+    manufacturer: str = None,
+    inspector_id: int = None
+):
     try:
         # SQL 修正：完全匹配 snake_case 表名和字段名
-        query = """
+        # 基础查询
+        query_str = """
         SELECT 
             e.experiment_id, 
             e.experiment_time, 
             d.manufacturer, 
+            d.model,
+            e.inspector_id,
+            i.name as inspector_name,
             er.pass_flag 
         FROM experiment e
         JOIN device d ON e.device_id = d.device_id
+        JOIN inspector i ON e.inspector_id = i.inspector_id
         JOIN experiment_result er ON e.experiment_id = er.experiment_id
+        WHERE 1=1
         """
         
+        params = {}
+        if start_date:
+            query_str += " AND e.experiment_time >= :start_date"
+            params['start_date'] = start_date
+        if end_date:
+            query_str += " AND e.experiment_time <= :end_date"
+            # end_date needs to cover the whole day, so usually +1 day or use string compare if format allows
+            # simpler to just use string comparison if format is YYYY-MM-DD
+            params['end_date'] = end_date + " 23:59:59"
+        if manufacturer:
+            query_str += " AND d.manufacturer = :manufacturer"
+            params['manufacturer'] = manufacturer
+        if inspector_id:
+            query_str += " AND e.inspector_id = :inspector_id"
+            params['inspector_id'] = inspector_id
+            
         with engine.connect() as conn:
-            df = pd.read_sql(text(query), conn)
+            df = pd.read_sql(text(query_str), conn, params=params)
 
         if df.empty:
             return {
@@ -58,26 +85,14 @@ def get_dashboard_stats(start_date: str = None, end_date: str = None):
                 "pass_rate": 0,
                 "manufacturer_pass_rate": {},
                 "daily_trend": {},
-                "monthly_workload": {}
+                "monthly_workload": {},
+                "summary_table": []
             }
 
         # 数据清洗
         df['experiment_time'] = pd.to_datetime(df['experiment_time'])
         
-        # 0. 时间筛选
-        if start_date:
-            df = df[df['experiment_time'] >= pd.to_datetime(start_date)]
-        if end_date:
-            df = df[df['experiment_time'] <= pd.to_datetime(end_date) + pd.Timedelta(days=1)] # Include end_date
-
-        if df.empty:
-             return {
-                "total_inspections": 0,
-                "pass_rate": 0,
-                "manufacturer_pass_rate": {},
-                "daily_trend": {},
-                "monthly_workload": {}
-            }
+        # (时间筛选已在SQL中完成，这里不再重复)
 
         # 统计 A: 总检测量 (当前筛选范围内)
         total_count = len(df)
@@ -91,29 +106,58 @@ def get_dashboard_stats(start_date: str = None, end_date: str = None):
         manufacturer_stats = df.groupby('manufacturer')['pass_flag'].mean().mul(100).round(2).to_dict()
 
         # 统计 C: 每日检测趋势 (最近7天 或 筛选范围内的时间分布)
-        # 如果筛选范围很大，按天显示可能太密，但先按天做
-        daily_trend = df.set_index('experiment_time').resample('D').size()
-        # 只取有数据的天，或者补0？为了图表好看，我们填补中间日期的0
-        if not daily_trend.empty:
+        if not df.empty:
+            daily_trend = df.set_index('experiment_time').resample('D').size()
+            # 填补中间日期的0
             idx = pd.date_range(daily_trend.index.min(), daily_trend.index.max())
             daily_trend = daily_trend.reindex(idx, fill_value=0)
-        
-        # 如果没有筛选，默认只显示最近 7 天 (保持原逻辑兼容性，或者前端控制)
-        if not start_date and not end_date:
-             daily_trend = daily_trend.tail(7)
-
-        daily_trend_formatted = {k.strftime('%Y-%m-%d'): int(v) for k, v in daily_trend.items()}
+            
+            # 如果没有筛选，默认只显示最近 7 天
+            if not start_date and not end_date:
+                daily_trend = daily_trend.tail(7)
+                
+            daily_trend_formatted = {k.strftime('%Y-%m-%d'): int(v) for k, v in daily_trend.items()}
+        else:
+            daily_trend_formatted = {}
         
         # 统计 D: 月度工作量 (按月统计)
-        monthly_workload = df.set_index('experiment_time').resample('ME').size()
-        monthly_workload_formatted = {k.strftime('%Y-%m'): int(v) for k, v in monthly_workload.items()}
+        if not df.empty:
+            monthly_workload = df.set_index('experiment_time').resample('ME').size()
+            monthly_workload_formatted = {k.strftime('%Y-%m'): int(v) for k, v in monthly_workload.items()}
+        else:
+            monthly_workload_formatted = {}
+
+        # 统计 E: 详细统计表格 (按厂商分组统计: 总数、合格数、不合格数、合格率)
+        summary_df = df.groupby('manufacturer').agg(
+            total_count=('experiment_id', 'count'),
+            pass_count=('pass_flag', 'sum')
+        ).reset_index()
+        summary_df['fail_count'] = summary_df['total_count'] - summary_df['pass_count']
+        summary_df['pass_rate'] = (summary_df['pass_count'] / summary_df['total_count'] * 100).round(2)
+        summary_table = summary_df.to_dict(orient='records')
+
+        # 统计 F: 检测员工作量统计 (Top 5)
+        inspector_workload = {}
+        if not df.empty:
+            inspector_workload = df.groupby('inspector_name').size().sort_values(ascending=False).head(10).to_dict()
+        
+        # 统计 G: 故障模式分析 (Failure Analysis) - 哪些设备型号故障率最高
+        model_fail_stats = {}
+        if not df.empty:
+            # 只统计不合格的记录
+            fail_df = df[df['pass_flag'] == 0]
+            if not fail_df.empty:
+                model_fail_stats = fail_df.groupby('model').size().sort_values(ascending=False).head(5).to_dict()
 
         return {
             "total_inspections": int(total_count),
             "pass_rate": overall_pass_rate,
             "manufacturer_pass_rate": manufacturer_stats,
             "daily_trend": daily_trend_formatted,
-            "monthly_workload": monthly_workload_formatted
+            "monthly_workload": monthly_workload_formatted,
+            "summary_table": summary_table,
+            "inspector_workload": inspector_workload,
+            "model_fail_stats": model_fail_stats
         }
 
     except Exception as e:
