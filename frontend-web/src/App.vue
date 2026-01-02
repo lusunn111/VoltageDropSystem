@@ -7,6 +7,16 @@ import { RouterView } from 'vue-router'
 </template>
 
 <style>
+:root {
+  --el-color-primary: #8B0012;
+  --el-color-primary-light-3: #ae4d59;
+  --el-color-primary-light-5: #c58089;
+  --el-color-primary-light-7: #dbb3b8;
+  --el-color-primary-light-8: #e8ccd0;
+  --el-color-primary-light-9: #f3e6e7;
+  --el-color-primary-dark-2: #6f000e;
+}
+
 html, body {
   margin: 0;
   padding: 0;

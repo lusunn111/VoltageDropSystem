@@ -145,7 +145,7 @@ const handleSubmit = async () => {
   display: flex;
   justify-content: center;
   align-items: center;
-  background-color: #2d3a4b;
+  background: linear-gradient(135deg, #5e000c 0%, #8B0012 100%);
 }
 
 .login-card {

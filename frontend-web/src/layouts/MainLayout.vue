@@ -39,9 +39,9 @@ const handleCommand = (command) => {
       <el-menu
         :default-active="activeMenu"
         class="el-menu-vertical"
-        background-color="#304156"
-        text-color="#bfcbd9"
-        active-text-color="#409EFF"
+        background-color="#5e000c"
+        text-color="#ffffff"
+        active-text-color="#ffd04b"
         router
       >
         <el-menu-item index="/dashboard">
@@ -66,7 +66,7 @@ const handleCommand = (command) => {
     <el-container>
       <el-header class="header">
         <div class="header-content">
-          <span class="title">电压降实验数据管理系统</span>
+          <span class="title">二次压降检测仪检定信息管理系统</span>
           <div class="user-info">
             <el-dropdown @command="handleCommand">
               <span class="el-dropdown-link">
@@ -97,7 +97,7 @@ const handleCommand = (command) => {
 }
 
 .aside {
-  background-color: #304156;
+  background-color: #5e000c;
   color: white;
   display: flex;
   flex-direction: column;
@@ -108,7 +108,7 @@ const handleCommand = (command) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #2b3649;
+  background-color: #8B0012;
 }
 
 .logo h2 {

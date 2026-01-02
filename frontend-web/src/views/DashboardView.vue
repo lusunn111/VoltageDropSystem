@@ -18,10 +18,15 @@ const stats = ref({
 })
 
 const loading = ref(false)
-const dateRange = ref([]) // [startDate, endDate]
+const dateRange = ref([]) // Trend
+const trendGranularity = ref('day') // New: Trend Granularity
+const dateRangeInspector = ref([]) // Inspector
+const dateRangeRate = ref([]) // Rate
 const filterForm = ref({
-  manufacturer: '',
-  inspectorId: ''
+  manufacturer: '', // Rate (used as dummy for now, replaced by dateRangeRate in logic if needed, or both)
+  inspectorId: '', // Inspector (replaced by dateRangeInspector)
+  inspectorIdWorkload: '', // Workload
+  manufacturerFail: '' // Fail
 })
 
 const manufacturerOptions = ref([])
@@ -30,9 +35,18 @@ const inspectorOptions = ref([])
 const chartTrendRef = ref(null)
 const chartRateRef = ref(null)
 const chartWorkloadRef = ref(null)
+const chartInspectorRef = ref(null)
+const chartFailRef = ref(null)
+const chartInspectorManRef = ref(null)
+const chartInspectorProdRef = ref(null)
+
 let chartTrend = null
 let chartRate = null
 let chartWorkload = null
+let chartInspector = null
+let chartFail = null
+let chartInspectorMan = null
+let chartInspectorProd = null
 
 // Load filters
 const loadFilters = async () => {
@@ -53,95 +67,181 @@ const loadFilters = async () => {
 }
 
 const fetchStats = async () => {
-  loading.value = true
+  // Fetch Overall KPIs (using global endpoint without params for now, or create specific KPI endpoint)
+  // For simplicity, we use the main endpoint to get KPIs
   try {
-    let params = { ...filterForm.value }
-    // Clean empty params
-    Object.keys(params).forEach(key => !params[key] && delete params[key])
+    const res = await apiPython.get('/stats/dashboard')
+    stats.value.total_inspections = res.total_inspections
+    stats.value.pass_rate = res.pass_rate
+    stats.value.inspector_workload = res.inspector_workload // Initial load
+    stats.value.model_fail_stats = res.model_fail_stats // Initial load
+    stats.value.summary_table = res.summary_table
+    
+    // Initial charts load
+    updateTrendChart()
+    updateWorkloadChart()
+    updateInspectorChart()
+    updateFailChart()
+    updateRateChart()
+    fetchInspectorManufacturerData()
+    fetchInspectorProductData()
+  } catch (error) {
+    console.error(error)
+  }
+}
 
+// 1. Trend Chart Fetcher
+const fetchTrendData = async () => {
+  try {
+    const params = { granularity: trendGranularity.value }
     if (dateRange.value && dateRange.value.length === 2) {
       params.start_date = dateRange.value[0]
       params.end_date = dateRange.value[1]
     }
-    
-    // Rename inspectorId to inspector_id for python backend
-    if (params.inspectorId) {
-      params.inspector_id = params.inspectorId
-      delete params.inspectorId
-    }
-
-    const res = await apiPython.get('/stats/dashboard', { params })
-    stats.value = res
-    updateCharts()
-  } catch (error) {
-    ElMessage.error('获取统计数据失败，请确保Python服务已启动')
-    console.error(error)
-  } finally {
-    loading.value = false
-  }
+    const res = await apiPython.get('/stats/trend', { params })
+    stats.value.daily_trend = res
+    updateTrendChart()
+  } catch (e) { console.error(e) }
 }
 
-const updateCharts = async () => {
-  await nextTick()
-  
-  // 1. Daily Trend Chart
-  if (chartTrendRef.value) {
-    if (!chartTrend) chartTrend = echarts.init(chartTrendRef.value)
+// 2. Inspector Chart Fetcher (Top 10)
+const fetchInspectorData = async () => {
+  try {
+    const params = {}
+    if (dateRangeInspector.value && dateRangeInspector.value.length === 2) {
+        params.start_date = dateRangeInspector.value[0]
+        params.end_date = dateRangeInspector.value[1]
+    }
+    const res = await apiPython.get('/stats/inspector', { params })
+    stats.value.inspector_workload = res
+    updateInspectorChart()
+  } catch (e) { console.error(e) }
+}
+
+// 3. Manufacturer Rate Chart Fetcher
+const fetchManufacturerData = async () => {
+  try {
+    const params = {}
+    if (dateRangeRate.value && dateRangeRate.value.length === 2) {
+        params.start_date = dateRangeRate.value[0]
+        params.end_date = dateRangeRate.value[1]
+    }
+    if (filterForm.value.manufacturer && filterForm.value.manufacturer.length > 0) {
+        params.manufacturer = Array.isArray(filterForm.value.manufacturer)
+            ? filterForm.value.manufacturer.join(',')
+            : filterForm.value.manufacturer
+    }
     
-    const dates = Object.keys(stats.value.daily_trend)
-    const counts = Object.values(stats.value.daily_trend)
-    
-    chartTrend.setOption({
-      title: { text: '每日检测量趋势' },
-      tooltip: { trigger: 'axis' },
-      grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-      xAxis: { type: 'category', data: dates },
-      yAxis: { type: 'value' },
-      series: [{ 
-        data: counts, 
-        type: 'line', 
-        smooth: true,
-        areaStyle: { opacity: 0.3 },
-        itemStyle: { color: '#409EFF' }
-      }]
-    })
-  }
-  
-  // 2. Manufacturer Pass Rate Chart
-  if (chartRateRef.value) {
-    if (!chartRate) chartRate = echarts.init(chartRateRef.value)
-    
-    const manufacturers = Object.keys(stats.value.manufacturer_pass_rate)
-    const rates = Object.values(stats.value.manufacturer_pass_rate)
-    
-    chartRate.setOption({
-      title: { text: '厂商合格率 (%)' },
-      tooltip: { trigger: 'axis', formatter: '{b}: {c}%' },
-      grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-      xAxis: { type: 'category', data: manufacturers, axisLabel: { interval: 0, rotate: 30 } },
-      yAxis: { type: 'value', max: 100 },
-      series: [{ 
-        data: rates, 
-        type: 'bar',
-        label: { show: true, position: 'top', formatter: '{c}%' },
-        itemStyle: {
-          color: (params) => {
-            return params.value < 90 ? '#E6A23C' : '#67C23A'
-          }
+    const res = await apiPython.get('/stats/manufacturer', { params })
+    stats.value.manufacturer_pass_rate = res
+    updateRateChart()
+  } catch (e) { console.error(e) }
+}
+
+// 4. Workload Chart Fetcher
+const fetchWorkloadData = async () => {
+    try {
+        const params = {}
+        if (filterForm.value.inspectorIdWorkload) {
+            params.inspector_id = filterForm.value.inspectorIdWorkload
         }
-      }]
-    })
+        const res = await apiPython.get('/stats/workload', { params })
+        stats.value.monthly_workload = res
+        updateWorkloadChart()
+    } catch (e) { console.error(e) }
+}
+
+// 5. Fail Chart Fetcher
+const fetchFailData = async () => {
+    try {
+        const params = {}
+        if (filterForm.value.manufacturerFail && filterForm.value.manufacturerFail.length > 0) {
+            // Join array to string for backend
+            params.manufacturer = Array.isArray(filterForm.value.manufacturerFail) 
+              ? filterForm.value.manufacturerFail.join(',') 
+              : filterForm.value.manufacturerFail
+        }
+        const res = await apiPython.get('/stats/failure', { params })
+    stats.value.model_fail_stats = res
+    updateFailChart()
+  } catch (e) { console.error(e) }
+}
+
+// 6. Inspector -> Manufacturer Rate Fetcher
+const fetchInspectorManufacturerData = async () => {
+    try {
+        const params = {}
+        if (filterForm.value.inspectorIdMan) {
+            params.inspector_id = filterForm.value.inspectorIdMan
+        }
+        const res = await apiPython.get('/stats/inspector_manufacturer', { params })
+        stats.value.inspector_man_rate = res
+        updateInspectorManChart()
+    } catch (e) { console.error(e) }
+}
+
+// 7. Inspector -> Product Rate Fetcher
+const fetchInspectorProductData = async () => {
+    try {
+        const params = {}
+        if (filterForm.value.inspectorIdProd) {
+            params.inspector_id = filterForm.value.inspectorIdProd
+        }
+        const res = await apiPython.get('/stats/inspector_product', { params })
+        stats.value.inspector_prod_rate = res
+        updateInspectorProdChart()
+    } catch (e) { console.error(e) }
+}
+
+// Separated Chart Updates
+const updateTrendChart = async () => {
+  await nextTick()
+  if (!chartTrendRef.value) return
+  if (!chartTrend) chartTrend = echarts.init(chartTrendRef.value)
+  
+  const dates = Object.keys(stats.value.daily_trend || {})
+  const counts = Object.values(stats.value.daily_trend || {})
+
+  // Handle Empty State
+  if (dates.length === 0) {
+    chartTrend.setOption({
+      title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#ccc' } },
+      xAxis: { show: false },
+      yAxis: { show: false },
+      series: []
+    }, true)
+    return
   }
 
-  // 3. Monthly Workload Chart
-  if (chartWorkloadRef.value) {
+  chartTrend.setOption({
+    title: { text: '每日检测量趋势', show: false }, 
+    tooltip: { trigger: 'axis' },
+    grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+    xAxis: { type: 'category', data: dates },
+    yAxis: { type: 'value' },
+    series: [{ 
+      data: counts, 
+      type: 'line', 
+      smooth: true,
+      showSymbol: true, // Show markers (dots)
+      symbolSize: 8, // Adjust size
+      areaStyle: { opacity: 0.3 },
+      itemStyle: { color: '#8B0012' }
+    }]
+  }, true)
+  chartTrend.resize()
+}
+
+const updateWorkloadChart = async () => {
+    await nextTick()
+    // Keep it static or add filter later if needed
+    if (!chartWorkloadRef.value) return
     if (!chartWorkload) chartWorkload = echarts.init(chartWorkloadRef.value)
 
-    const months = Object.keys(stats.value.monthly_workload)
-    const workloads = Object.values(stats.value.monthly_workload)
+    const months = Object.keys(stats.value.monthly_workload || {})
+    const workloads = Object.values(stats.value.monthly_workload || {})
 
     chartWorkload.setOption({
-      title: { text: '月度检测工作量' },
       tooltip: { trigger: 'axis' },
       grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
       xAxis: { type: 'category', data: months },
@@ -152,56 +252,187 @@ const updateCharts = async () => {
         itemStyle: { color: '#909399' }
       }]
     })
-  }
+    chartWorkload.resize()
+}
+
+const updateInspectorChart = async () => {
+  await nextTick()
+  if (!chartInspectorRef.value) return
+  if (!chartInspector) chartInspector = echarts.init(chartInspectorRef.value)
+  const inspectors = Object.keys(stats.value.inspector_workload || {})
+  const counts = Object.values(stats.value.inspector_workload || {})
   
-  // 4. Inspector Workload Chart
-  if (chartInspectorRef.value) {
-    if (!chartInspector) chartInspector = echarts.init(chartInspectorRef.value)
-    
-    const inspectors = Object.keys(stats.value.inspector_workload || {})
-    const counts = Object.values(stats.value.inspector_workload || {})
-    
-    chartInspector.setOption({
-      title: { text: '检测员工作量排名 (Top 10)' },
-      tooltip: { trigger: 'axis' },
-      grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-      xAxis: { type: 'value' },
-      yAxis: { type: 'category', data: inspectors },
-      series: [{
-        data: counts,
-        type: 'bar',
-        itemStyle: { color: '#67C23A' },
-        label: { show: true, position: 'right' }
-      }]
-    })
+  // Handle Empty State
+  if (inspectors.length === 0) {
+      chartInspector.setOption({
+          title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#ccc' } },
+          xAxis: { show: false }, yAxis: { show: false }, series: []
+      }, true) // true = merge=false (replace)
+      return
   }
 
-  // 5. Failure Analysis (Pie Chart)
-  if (chartFailRef.value) {
-    if (!chartFail) chartFail = echarts.init(chartFailRef.value)
-    
-    const data = Object.entries(stats.value.model_fail_stats || {}).map(([name, value]) => ({ name, value }))
-    
-    chartFail.setOption({
-      title: { text: '故障设备型号分析 (Top 5)', left: 'center' },
-      tooltip: { trigger: 'item' },
-      legend: { orient: 'vertical', left: 'left' },
-      series: [{
-        name: '不合格数量',
-        type: 'pie',
-        radius: '50%',
-        data: data,
-        emphasis: {
-          itemStyle: {
-            shadowBlur: 10,
-            shadowOffsetX: 0,
-            shadowColor: 'rgba(0, 0, 0, 0.5)'
-          }
-        }
-      }]
-    })
-  }
+  chartInspector.setOption({
+    tooltip: { trigger: 'axis' },
+    grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+    xAxis: { type: 'value' },
+    yAxis: { type: 'category', data: inspectors, inverse: true },
+    series: [{
+      data: counts,
+      type: 'bar',
+      itemStyle: { color: '#8B0012' },
+      label: { show: true, position: 'right' }
+    }]
+  }, true)
+  chartInspector.resize()
 }
+
+const updateFailChart = async () => {
+  await nextTick()
+  if (!chartFailRef.value) return
+  if (!chartFail) chartFail = echarts.init(chartFailRef.value)
+  const data = Object.entries(stats.value.model_fail_stats || {}).map(([name, value]) => ({ name, value }))
+  
+  if (data.length === 0) {
+      chartFail.setOption({
+          title: { text: '暂无故障记录', left: 'center', top: 'center', textStyle: { color: '#909399' } },
+          series: []
+      }, true)
+      return
+  }
+
+  chartFail.setOption({
+    tooltip: { trigger: 'item' },
+    legend: { orient: 'vertical', left: 'left' },
+    series: [{
+      name: '不合格数量',
+      type: 'pie',
+      radius: ['40%', '70%'], // Donut
+      avoidLabelOverlap: false,
+      itemStyle: { borderRadius: 10, borderColor: '#fff', borderWidth: 2 },
+      label: { show: false, position: 'center' },
+      emphasis: { label: { show: true, fontSize: 20, fontWeight: 'bold' } },
+      data: data
+    }]
+  }, true)
+  chartFail.resize()
+}
+
+const updateRateChart = async () => {
+    await nextTick()
+    if (!chartRateRef.value) return
+    if (!chartRate) chartRate = echarts.init(chartRateRef.value)
+
+    const rawData = stats.value.manufacturer_pass_rate || {}
+    const isMultiSeries = Object.values(rawData).some(v => typeof v === 'object')
+
+    if (isMultiSeries) {
+        // Line Chart for Trends
+        // rawData: { 'ManA': {'2023-01': 90, ...}, ... }
+        const seriesNames = Object.keys(rawData)
+        // Collect all dates
+        const allDates = new Set()
+        seriesNames.forEach(name => {
+             Object.keys(rawData[name]).forEach(d => allDates.add(d))
+        })
+        const dates = Array.from(allDates).sort()
+
+        const series = seriesNames.map(name => {
+             const data = dates.map(d => rawData[name][d] || 0)
+             return {
+                 name: name,
+                 type: 'line',
+                 smooth: true,
+                 data: data
+             }
+        })
+
+        chartRate.setOption({
+            tooltip: { trigger: 'axis' },
+            legend: { data: seriesNames, bottom: 0 },
+            grid: { left: '3%', right: '4%', bottom: '10%', containLabel: true },
+            xAxis: { type: 'category', data: dates, boundaryGap: false },
+            yAxis: { type: 'value', max: 100 },
+            series: series
+        }, true) // Merge = true (replace old option structure if switching types)
+    } else {
+        // Bar Chart for Overall
+        const manufacturers = Object.keys(rawData)
+        const rates = Object.values(rawData)
+        chartRate.setOption({
+          tooltip: { trigger: 'axis', formatter: '{b}: {c}%' },
+          legend: { show: false },
+          grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+          xAxis: { type: 'category', data: manufacturers, axisLabel: { interval: 0, rotate: 30 }, boundaryGap: true },
+          yAxis: { type: 'value', max: 100 },
+          series: [{ 
+            data: rates, 
+            type: 'bar',
+            itemStyle: { color: (p) => p.value < 90 ? '#E6A23C' : '#8B0012' }
+          }]
+        }, true)
+    }
+    chartRate.resize()
+}
+
+const updateInspectorManChart = async () => {
+    await nextTick()
+    if (!chartInspectorManRef.value) return
+    if (!chartInspectorMan) chartInspectorMan = echarts.init(chartInspectorManRef.value)
+    const data = Object.entries(stats.value.inspector_man_rate || {}).map(([name, value]) => ({ name, value }))
+    
+    if (data.length === 0) {
+         chartInspectorMan.setOption({ title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#ccc' } }, series: [] }, true)
+         return
+    }
+
+    chartInspectorMan.setOption({
+        tooltip: { trigger: 'item', formatter: '{b}: {c}% 合格' },
+        legend: { orient: 'vertical', left: 'left' },
+        series: [{
+            name: '厂商合格率',
+            type: 'pie',
+            radius: '50%',
+            data: data,
+            label: { formatter: '{b}: {c}%' }
+        }]
+    }, true)
+    chartInspectorMan.resize()
+}
+
+const updateInspectorProdChart = async () => {
+    await nextTick()
+    if (!chartInspectorProdRef.value) return
+    if (!chartInspectorProd) chartInspectorProd = echarts.init(chartInspectorProdRef.value)
+    const data = Object.entries(stats.value.inspector_prod_rate || {}).map(([name, value]) => ({ name, value }))
+    
+    if (data.length === 0) {
+         chartInspectorProd.setOption({ title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#ccc' } }, series: [] }, true)
+         return
+    }
+
+    chartInspectorProd.setOption({
+        tooltip: { trigger: 'item', formatter: '{b}: {c}% 合格' },
+        legend: { orient: 'vertical', left: 'left' },
+        series: [{
+            name: '产品合格率',
+            type: 'pie',
+            radius: '50%',
+            data: data,
+            label: { formatter: '{b}: {c}%' }
+        }]
+    }, true)
+    chartInspectorProd.resize()
+}
+
+// Override original single updateCharts
+const updateCharts = () => { /* no-op, replaced by specific updaters */ }
+
+onMounted(() => {
+  loadFilters()
+  fetchStats() // Load all initial data
+  window.addEventListener('resize', handleResize)
+})
+
 
 // Window resize handler
 const handleResize = () => {
@@ -210,6 +441,8 @@ const handleResize = () => {
   chartWorkload && chartWorkload.resize()
   chartInspector && chartInspector.resize()
   chartFail && chartFail.resize()
+  chartInspectorMan && chartInspectorMan.resize()
+  chartInspectorProd && chartInspectorProd.resize()
 }
 
 onMounted(() => {
@@ -228,56 +461,10 @@ watch(dateRange, () => {
     <!-- Welcome Banner -->
     <div class="welcome-banner">
       <div class="banner-content">
-        <h2>整体看板</h2>
+        <h2><el-icon style="vertical-align: -3px; margin-right: 10px"><Monitor /></el-icon>检测数据驾驶舱</h2>
         <p>实时监控检测业务运行状态，助力质量管理决策</p>
       </div>
     </div>
-
-    <!-- Header Controls -->
-    <el-card class="control-card" shadow="hover">
-      <div class="controls">
-        <div class="left-controls">
-          <span class="label"><el-icon><Filter /></el-icon> 数据筛选:</span>
-          
-          <!-- Date Filter -->
-          <el-date-picker
-            v-model="dateRange"
-            type="daterange"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            value-format="YYYY-MM-DD"
-            class="filter-item"
-            @change="fetchStats"
-          />
-
-          <!-- Manufacturer Filter -->
-          <el-select 
-            v-model="filterForm.manufacturer" 
-            placeholder="全部厂商" 
-            clearable 
-            filterable
-            class="filter-item"
-            @change="fetchStats"
-          >
-            <el-option v-for="item in manufacturerOptions" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
-
-          <!-- Inspector Filter -->
-          <el-select 
-            v-model="filterForm.inspectorId" 
-            placeholder="全部检测员" 
-            clearable 
-            filterable
-            class="filter-item"
-            @change="fetchStats"
-          >
-            <el-option v-for="item in inspectorOptions" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
-        </div>
-        <el-button type="primary" :icon="Refresh" @click="fetchStats" round>刷新数据</el-button>
-      </div>
-    </el-card>
 
     <!-- Key Indicators -->
     <el-row :gutter="20" class="mb-20">
@@ -323,12 +510,52 @@ watch(dateRange, () => {
     <el-row :gutter="20" class="mb-20">
       <el-col :span="16">
         <el-card shadow="hover" class="chart-card">
-          <div ref="chartTrendRef" style="height: 350px;"></div>
+          <template #header>
+            <div class="card-header">
+              <span>每日检测趋势</span>
+              <div class="card-actions">
+                 <el-radio-group v-model="trendGranularity" size="small" @change="fetchTrendData" style="margin-right: 15px;">
+                    <el-radio-button label="day">日</el-radio-button>
+                    <el-radio-button label="month">月</el-radio-button>
+                 </el-radio-group>
+                 <el-date-picker
+                    v-model="dateRange"
+                    type="daterange"
+                    range-separator="-"
+                    start-placeholder="开始"
+                    end-placeholder="结束"
+                    value-format="YYYY-MM-DD"
+                    size="small"
+                    style="width: 240px"
+                    @change="fetchStats"
+                  />
+              </div>
+            </div>
+          </template>
+          <div ref="chartTrendRef" style="height: 300px;"></div>
         </el-card>
       </el-col>
       <el-col :span="8">
         <el-card shadow="hover" class="chart-card">
-          <div ref="chartWorkloadRef" style="height: 350px;"></div>
+          <template #header>
+            <div class="card-header">
+              <span>月度工作量</span>
+              <div class="card-actions">
+                 <el-select 
+                    v-model="filterForm.inspectorIdWorkload" 
+                    placeholder="筛选检测员" 
+                    clearable 
+                    filterable
+                    size="small"
+                    style="width: 120px"
+                    @change="fetchWorkloadData"
+                  >
+                    <el-option v-for="item in inspectorOptions" :key="item.value" :label="item.label" :value="item.value" />
+                  </el-select>
+              </div>
+            </div>
+          </template>
+          <div ref="chartWorkloadRef" style="height: 300px;"></div>
         </el-card>
       </el-col>
     </el-row>
@@ -337,12 +564,50 @@ watch(dateRange, () => {
     <el-row :gutter="20" class="mb-20">
       <el-col :span="12">
         <el-card shadow="hover" class="chart-card">
-          <div ref="chartInspectorRef" style="height: 350px;"></div>
+          <template #header>
+            <div class="card-header">
+              <span>检测员排名 (Top 10)</span>
+              <div class="card-actions">
+                 <el-date-picker
+                    v-model="dateRangeInspector"
+                    type="daterange"
+                    range-separator="-"
+                    start-placeholder="开始"
+                    end-placeholder="结束"
+                    value-format="YYYY-MM-DD"
+                    size="small"
+                    style="width: 240px"
+                    @change="fetchInspectorData"
+                  />
+              </div>
+            </div>
+          </template>
+          <div ref="chartInspectorRef" style="height: 300px;"></div>
         </el-card>
       </el-col>
       <el-col :span="12">
         <el-card shadow="hover" class="chart-card">
-          <div ref="chartFailRef" style="height: 350px;"></div>
+          <template #header>
+            <div class="card-header">
+              <span>故障型号分析</span>
+              <div class="card-actions">
+                 <el-select 
+                    v-model="filterForm.manufacturerFail" 
+                    placeholder="筛选厂商(多选)" 
+                    clearable 
+                    multiple
+                    collapse-tags
+                    filterable
+                    size="small"
+                    style="width: 200px"
+                    @change="fetchFailData"
+                  >
+                    <el-option v-for="item in manufacturerOptions" :key="item.value" :label="item.label" :value="item.value" />
+                  </el-select>
+              </div>
+            </div>
+          </template>
+          <div ref="chartFailRef" style="height: 300px;"></div>
         </el-card>
       </el-col>
     </el-row>
@@ -351,7 +616,89 @@ watch(dateRange, () => {
     <el-row :gutter="20" class="mb-20">
       <el-col :span="24">
         <el-card shadow="hover" class="chart-card">
-          <div ref="chartRateRef" style="height: 400px;"></div>
+          <template #header>
+            <div class="card-header">
+              <span>厂商合格率分析</span>
+              <div class="card-actions">
+                 <div style="display: flex; gap: 10px;">
+                   <el-date-picker
+                      v-model="dateRangeRate"
+                      type="daterange"
+                      range-separator="-"
+                      start-placeholder="开始"
+                      end-placeholder="结束"
+                      value-format="YYYY-MM-DD"
+                      size="small"
+                      style="width: 240px"
+                      @change="fetchManufacturerData"
+                    />
+                    <!-- Re-add multi-select for manufacturer rate -->
+                    <el-select 
+                      v-model="filterForm.manufacturer" 
+                      placeholder="筛选厂商(多选)" 
+                      clearable 
+                      multiple
+                      collapse-tags
+                      filterable
+                      size="small"
+                      style="width: 200px"
+                      @change="fetchManufacturerData"
+                    >
+                      <el-option v-for="item in manufacturerOptions" :key="item.value" :label="item.label" :value="item.value" />
+                    </el-select>
+                 </div>
+              </div>
+            </div>
+          </template>
+          <div ref="chartRateRef" style="height: 350px;"></div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- Charts Row 4: Inspector Deep Dive -->
+    <el-row :gutter="20" class="mb-20">
+      <el-col :span="12">
+        <el-card shadow="hover" class="chart-card">
+          <template #header>
+            <div class="card-header">
+              <span>员工-厂商合格率分析</span>
+              <div class="card-actions">
+                 <el-select 
+                    v-model="filterForm.inspectorIdMan" 
+                    placeholder="选择员工" 
+                    filterable
+                    size="small"
+                    style="width: 150px"
+                    @change="fetchInspectorManufacturerData"
+                  >
+                    <el-option v-for="item in inspectorOptions" :key="item.value" :label="item.label" :value="item.value" />
+                  </el-select>
+              </div>
+            </div>
+          </template>
+          <div ref="chartInspectorManRef" style="height: 300px;"></div>
+        </el-card>
+      </el-col>
+      <el-col :span="12">
+        <el-card shadow="hover" class="chart-card">
+          <template #header>
+            <div class="card-header">
+              <span>员工-产品合格率分析</span>
+              <div class="card-actions">
+                 <el-select 
+                    v-model="filterForm.inspectorIdProd" 
+                    placeholder="选择员工" 
+                    filterable
+                    size="small"
+                    style="width: 150px"
+                    @change="fetchInspectorProductData"
+                  >
+                    <el-option v-for="item in inspectorOptions" :key="item.value" :label="item.label" :value="item.value" />
+                  </el-select>
+              </div>
+            </div>
+          </template>
+          <div ref="chartInspectorProdRef" style="height: 300px;"></div>
         </el-card>
       </el-col>
     </el-row>
@@ -363,6 +710,7 @@ watch(dateRange, () => {
           <template #header>
             <div class="card-header">
               <span><el-icon><List /></el-icon> 厂商统计详表 (联表查询结果)</span>
+              <el-button type="primary" :icon="Refresh" @click="fetchStats" size="small" circle style="margin-left: auto"></el-button>
             </div>
           </template>
           <el-table :data="stats.summary_table" stripe style="width: 100%" :header-cell-style="{background:'#f5f7fa'}">
@@ -400,54 +748,29 @@ watch(dateRange, () => {
 
 /* Welcome Banner */
 .welcome-banner {
-  background: linear-gradient(135deg, #409EFF 0%, #3a8ee6 100%);
+  background: linear-gradient(135deg, #8B0012 0%, #BF1E2E 100%);
   color: white;
-  padding: 20px 30px;
-  border-radius: 0 0 8px 8px;
-  margin-bottom: 20px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  padding: 25px 40px;
+  border-radius: 0 0 12px 12px;
+  margin-bottom: 25px;
+  box-shadow: 0 4px 20px rgba(139, 0, 18, 0.3);
 }
 .banner-content h2 {
-  margin: 0 0 8px 0;
-  font-size: 24px;
+  margin: 0 0 10px 0;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 1px;
 }
 .banner-content p {
   margin: 0;
-  opacity: 0.9;
-  font-size: 14px;
-}
-
-.control-card {
-  margin: 0 20px 20px 20px;
-  border-radius: 8px;
-}
-.controls {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.left-controls {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  flex-wrap: wrap;
-}
-.filter-item {
-  width: 180px;
-}
-.label {
-  font-size: 16px;
-  font-weight: bold;
-  color: #606266;
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  opacity: 0.95;
+  font-size: 15px;
+  font-weight: 300;
 }
 
 .mb-20 {
   margin-bottom: 20px;
-  padding: 0 20px; /* Add padding to rows to match container margin */
+  padding: 0 20px;
 }
 
 /* Stat Cards */
@@ -498,7 +821,7 @@ watch(dateRange, () => {
 }
 
 /* Card Colors */
-.blue-card .stat-icon { background: linear-gradient(135deg, #36d1dc, #5b86e5); }
+.blue-card .stat-icon { background: linear-gradient(135deg, #8B0012, #BF1E2E); }
 .green-card .stat-icon { background: linear-gradient(135deg, #42e695, #3bb2b8); }
 .orange-card .stat-icon { background: linear-gradient(135deg, #f09819, #edde5d); }
 .red-card .stat-icon { background: linear-gradient(135deg, #ff416c, #ff4b2b); }
@@ -509,6 +832,7 @@ watch(dateRange, () => {
 
 .card-header {
   display: flex;
+  justify-content: space-between; /* Align title and actions */
   align-items: center;
   font-weight: bold;
   font-size: 16px;
