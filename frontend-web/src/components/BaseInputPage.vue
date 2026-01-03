@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import apiDotNet from '@/api/apiDotNet'
@@ -20,45 +20,172 @@ const props = defineProps({
 })
 
 const formRef = ref(null)
+const loading = ref(false)
 const formData = reactive({})
+const STORAGE_KEY = `form_draft_${props.resource}`
 
-// Initialize form
+// Get today's date in YYYY-MM-DD format
+const getTodayDate = () => {
+  const today = new Date()
+  return today.toISOString().split('T')[0]
+}
+
+// Load draft from localStorage
+const loadDraft = () => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved) {
+      const draftData = JSON.parse(saved)
+      // Only restore if saved within 24 hours
+      const savedTime = draftData._timestamp || 0
+      const now = Date.now()
+      const hoursDiff = (now - savedTime) / (1000 * 60 * 60)
+
+      if (hoursDiff < 24) {
+        delete draftData._timestamp
+        Object.assign(formData, draftData)
+        ElMessage.info('已恢复上次未完成的录入')
+      } else {
+        localStorage.removeItem(STORAGE_KEY)
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load draft:', e)
+  }
+}
+
+// Save draft to localStorage
+const saveDraft = () => {
+  try {
+    const draftData = { ...formData, _timestamp: Date.now() }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(draftData))
+  } catch (e) {
+    console.error('Failed to save draft:', e)
+  }
+}
+
+// Clear draft
+const clearDraft = () => {
+  localStorage.removeItem(STORAGE_KEY)
+}
+
+// Initialize form with smart defaults
 props.formConfig.forEach(item => {
-  formData[item.prop] = item.defaultValue !== undefined ? item.defaultValue : ''
+  if (item.defaultValue !== undefined) {
+    formData[item.prop] = item.defaultValue
+  } else if (item.type === 'date' && item.prop.includes('submit') || item.prop.includes('date')) {
+    // Auto-fill date fields with today's date
+    formData[item.prop] = getTodayDate()
+  } else {
+    formData[item.prop] = ''
+  }
 })
+
+// Load draft on mount
+onMounted(() => {
+  loadDraft()
+
+  // Auto-save draft every 30 seconds
+  const autoSaveInterval = setInterval(saveDraft, 30000)
+
+  // Keyboard shortcuts
+  const handleKeydown = (e) => {
+    // Ctrl+S or Cmd+S to submit
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      e.preventDefault()
+      handleSubmit()
+    }
+    // Escape to reset
+    if (e.key === 'Escape') {
+      formRef.value?.resetFields()
+      clearDraft()
+    }
+  }
+
+  window.addEventListener('keydown', handleKeydown)
+
+  onBeforeUnmount(() => {
+    clearInterval(autoSaveInterval)
+    window.removeEventListener('keydown', handleKeydown)
+  })
+})
+
+// Watch form changes and save draft
+watch(formData, () => {
+  saveDraft()
+}, { deep: true })
 
 const handleSubmit = async () => {
   if (!formRef.value) return
   await formRef.value.validate(async (valid) => {
     if (valid) {
+      loading.value = true
       try {
         // Filter out empty strings to avoid backend type conversion errors
         const payload = Object.fromEntries(
           Object.entries(formData).filter(([_, v]) => v !== '' && v !== null)
         )
+
         await apiDotNet.post(`/${props.resource}`, payload)
-        ElMessage.success('录入成功')
+
+        ElMessage({
+          message: '✓ 录入成功',
+          type: 'success',
+          duration: 2000
+        })
+
+        // Clear draft after successful submission
+        clearDraft()
         formRef.value.resetFields()
+
+        // Reinitialize with smart defaults
+        props.formConfig.forEach(item => {
+          if (item.type === 'date' && (item.prop.includes('submit') || item.prop.includes('date'))) {
+            formData[item.prop] = getTodayDate()
+          }
+        })
       } catch (error) {
-        let errorMsg = '录入失败';
+        let errorMsg = '录入失败'
+        let errorDetail = ''
+
         if (error.response && error.response.data) {
            // Try to parse ValidationProblemDetails (standard ASP.NET Core error format)
-           const data = error.response.data;
+           const data = error.response.data
            if (data.errors) {
-             errorMsg += ': ' + Object.values(data.errors).flat().join('; ');
+             errorDetail = Object.values(data.errors).flat().join('; ')
            } else if (data.title) {
-             errorMsg += ': ' + data.title;
+             errorDetail = data.title
            } else {
-             errorMsg += ': ' + JSON.stringify(data);
+             errorDetail = JSON.stringify(data)
            }
-        } else {
-           errorMsg += ': ' + error.message;
+        } else if (error.message) {
+           errorDetail = error.message
         }
-        ElMessage.error(errorMsg);
-        console.error('Submit Error:', error);
+
+        ElMessage({
+          message: errorMsg + (errorDetail ? `: ${errorDetail}` : ''),
+          type: 'error',
+          duration: 5000,
+          showClose: true
+        })
+        console.error('Submit Error:', error)
+      } finally {
+        loading.value = false
       }
     }
   })
+}
+
+const handleReset = () => {
+  formRef.value?.resetFields()
+  clearDraft()
+  // Reinitialize with smart defaults
+  props.formConfig.forEach(item => {
+    if (item.type === 'date' && (item.prop.includes('submit') || item.prop.includes('date'))) {
+      formData[item.prop] = getTodayDate()
+    }
+  })
+  ElMessage.info('表单已重置')
 }
 
 // Hardcoded for local env
@@ -85,33 +212,57 @@ const handleUploadError = (err) => {
           <template #header>
             <div class="card-header">
               <span>{{ title }} - 手动录入</span>
+              <el-tag size="small" type="info" effect="plain">
+                Ctrl+S 提交 | Esc 重置
+              </el-tag>
             </div>
           </template>
-          <el-form :model="formData" ref="formRef" label-width="100px">
-             <el-form-item 
-                v-for="item in formConfig" 
-                :key="item.prop" 
-                :label="item.label" 
+          <el-form :model="formData" ref="formRef" label-width="100px" v-loading="loading" element-loading-text="正在保存...">
+             <el-form-item
+                v-for="item in formConfig"
+                :key="item.prop"
+                :label="item.label"
                 :prop="item.prop"
                 :rules="item.rules"
               >
-                 <el-input v-if="item.type === 'input' || !item.type" v-model="formData[item.prop]" :placeholder="item.placeholder" />
-                 <el-date-picker 
-                   v-else-if="item.type === 'date'" 
-                   v-model="formData[item.prop]" 
-                   type="date" 
+                 <el-input
+                   v-if="item.type === 'input' || !item.type"
+                   v-model="formData[item.prop]"
+                   :placeholder="item.placeholder || `请输入${item.label}`"
+                 />
+                 <el-date-picker
+                   v-else-if="item.type === 'date'"
+                   v-model="formData[item.prop]"
+                   type="date"
                    value-format="YYYY-MM-DD"
                    style="width: 100%"
-                   :placeholder="item.placeholder"
+                   :placeholder="item.placeholder || `请选择${item.label}`"
                  />
-                 <el-select v-else-if="item.type === 'select'" v-model="formData[item.prop]" style="width: 100%" :placeholder="item.placeholder">
+                 <el-select v-else-if="item.type === 'select'" v-model="formData[item.prop]" style="width: 100%" :placeholder="item.placeholder || `请选择${item.label}`">
                     <el-option v-for="opt in item.options" :key="opt.value" :label="opt.label" :value="opt.value" />
                  </el-select>
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" @click="handleSubmit">提交录入</el-button>
-                <el-button @click="formRef.resetFields()">重置</el-button>
+                <el-button type="primary" @click="handleSubmit" :loading="loading">
+                  {{ loading ? '保存中...' : '提交录入 (Ctrl+S)' }}
+                </el-button>
+                <el-button @click="handleReset" :disabled="loading">
+                  重置 (Esc)
+                </el-button>
               </el-form-item>
+              <el-alert
+                v-if="!loading"
+                title="自动保存已启用"
+                type="info"
+                :closable="false"
+                show-icon
+              >
+                <template #default>
+                  <div style="font-size: 12px;">
+                    系统将自动保存您的输入，防止数据丢失。每次修改都会实时保存。
+                  </div>
+                </template>
+              </el-alert>
           </el-form>
         </el-card>
       </el-col>
@@ -158,6 +309,9 @@ const handleUploadError = (err) => {
 }
 .card-header {
   font-weight: bold;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 .upload-area {
   padding: 20px;
@@ -166,5 +320,24 @@ const handleUploadError = (err) => {
 }
 .upload-demo {
   width: 100%;
+}
+
+/* Button hover effect */
+.el-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(139, 0, 18, 0.2);
+  transition: all 0.3s ease;
+}
+.el-button {
+  transition: all 0.3s ease;
+}
+
+/* Card hover effect */
+.input-card:hover {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  transition: all 0.3s ease;
+}
+.input-card {
+  transition: all 0.3s ease;
 }
 </style>

@@ -39,6 +39,28 @@ const isEdit = ref(false)
 const dialogForm = reactive({})
 const dialogFormRef = ref(null)
 
+// Status color helper - returns { type, text }
+const getStatusInfo = (value, field) => {
+  const strValue = String(value).toLowerCase()
+
+  // Pass/Fail or Qualified/Unqualified patterns
+  if (strValue.includes('pass') || strValue.includes('合格') || strValue.includes('通过') || strValue === '1' || strValue === 'true') {
+    return { type: 'success', text: value }
+  }
+  if (strValue.includes('fail') || strValue.includes('不合格') || strValue.includes('失败') || strValue === '0' || strValue === 'false') {
+    return { type: 'danger', text: value }
+  }
+  if (strValue.includes('pending') || strValue.includes('待') || strValue.includes('检测中')) {
+    return { type: 'warning', text: value }
+  }
+  if (strValue.includes('completed') || strValue.includes('完成') || strValue.includes('已')) {
+    return { type: 'info', text: value }
+  }
+
+  // Default
+  return { type: '', text: value }
+}
+
 // Initialize search form
 props.searchConfig.forEach(item => {
   searchForm[item.prop] = ''
@@ -247,16 +269,29 @@ defineExpose({
         </div>
       </div>
       
-      <el-table 
-        v-loading="loading" 
-        :data="pagedData" 
-        @selection-change="handleSelectionChange" 
+      <el-table
+        v-loading="loading"
+        :data="pagedData"
+        @selection-change="handleSelectionChange"
         stripe
         border
         style="width: 100%"
       >
         <el-table-column type="selection" width="55" align="center" />
-        <el-table-column v-for="col in columns" :key="col.prop" :prop="col.prop" :label="col.label" :width="col.width" :formatter="col.formatter" />
+        <el-table-column
+          v-for="col in columns"
+          :key="col.prop"
+          :prop="col.prop"
+          :label="col.label"
+          :width="col.width"
+          :formatter="col.formatter"
+        >
+          <template #default="scope" v-if="col.isStatus">
+            <el-tag :type="getStatusInfo(scope.row[col.prop], col.prop).type" effect="dark">
+              {{ getStatusInfo(scope.row[col.prop], col.prop).text }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="180" fixed="right" align="center">
           <template #default="scope">
             <el-button size="small" type="primary" link @click="handleEdit(scope.row)">编辑</el-button>
